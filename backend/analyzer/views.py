@@ -7,6 +7,9 @@ from .groq_ai import analyze_with_ai
 
 
 def test_api(request):
+
+    password = "test123"
+
     return JsonResponse({
         "status": "success",
         "message": "BugLens AI Backend Connected Successfully 🚀"
