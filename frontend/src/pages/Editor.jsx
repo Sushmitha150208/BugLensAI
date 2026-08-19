@@ -52,26 +52,207 @@ const downloadPDF = () => {
 
   const doc = new jsPDF();
 
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+
+  const margin = 20;
+  const contentWidth = pageWidth - (margin * 2);
+
+  let y = 20;
+
+  const checkPageSpace = (requiredHeight = 10) => {
+
+    if (y + requiredHeight > pageHeight - 20) {
+      doc.addPage();
+      y = 20;
+    }
+  };
+
+  const addWrappedText = (
+    text,
+    fontSize = 11,
+    lineHeight = 6,
+    spacingAfter = 4
+  ) => {
+
+    doc.setFontSize(fontSize);
+
+    const lines = doc.splitTextToSize(
+      String(text || ""),
+      contentWidth
+    );
+
+    lines.forEach((line) => {
+
+      checkPageSpace(lineHeight);
+
+      doc.text(
+        line,
+        margin,
+        y
+      );
+
+      y += lineHeight;
+    });
+
+    y += spacingAfter;
+  };
+
+  // --------------------------------------------------
+  // TITLE
+  // --------------------------------------------------
+
   doc.setFontSize(18);
-  doc.text("BugLens AI Report", 20, 20);
+
+  checkPageSpace(12);
+
+  doc.text(
+    "BugLens AI Report",
+    margin,
+    y
+  );
+
+  y += 15;
+
+  // --------------------------------------------------
+  // SCORES
+  // --------------------------------------------------
 
   doc.setFontSize(12);
-  doc.text(`Quality Score: ${result.quality}%`, 20, 40);
-  doc.text(`Security Score: ${result.security}%`, 20, 50);
-  doc.text(`Issues Found: ${result.issues.length}`, 20, 60);
 
-  let y = 80;
+  addWrappedText(
+    `Quality Score: ${result.quality}%`,
+    12,
+    7,
+    2
+  );
+
+  addWrappedText(
+    `Security Score: ${result.security}%`,
+    12,
+    7,
+    2
+  );
+
+  addWrappedText(
+    `Issues Found: ${result.issues.length}`,
+    12,
+    7,
+    8
+  );
+
+  // --------------------------------------------------
+  // ISSUES
+  // --------------------------------------------------
 
   result.issues.forEach((issue, index) => {
+
+    checkPageSpace(15);
+
+    doc.setFontSize(13);
+
     doc.text(
-      `${index + 1}. Line ${issue.line} - ${issue.message}`,
-      20,
+      `Issue ${index + 1}`,
+      margin,
       y
     );
-    y += 10;
+
+    y += 8;
+
+    // Line + severity
+    addWrappedText(
+      `Line: ${issue.line || "N/A"}    Severity: ${issue.severity || "N/A"}`,
+      11,
+      6,
+      3
+    );
+
+    // File
+    if (issue.file) {
+
+      addWrappedText(
+        `File: ${issue.file}`,
+        11,
+        6,
+        3
+      );
+    }
+
+    // Rule
+    if (issue.rule) {
+
+      addWrappedText(
+        `Rule: ${issue.rule}`,
+        11,
+        6,
+        3
+      );
+    }
+
+    // Type
+    if (issue.type) {
+
+      addWrappedText(
+        `Type: ${issue.type}`,
+        11,
+        6,
+        3
+      );
+    }
+
+    // Message
+    if (issue.message) {
+
+      addWrappedText(
+        `Message: ${issue.message}`,
+        11,
+        6,
+        4
+      );
+    }
+
+    // AI Explanation
+    if (issue.ai_explanation) {
+
+      addWrappedText(
+        `AI Explanation: ${issue.ai_explanation}`,
+        11,
+        6,
+        4
+      );
+    }
+
+    // Suggested Fix
+    if (issue.suggested_fix) {
+
+      addWrappedText(
+        `Suggested Fix: ${issue.suggested_fix}`,
+        11,
+        6,
+        8
+      );
+    }
+
+    // Separator
+    checkPageSpace(5);
+
+    doc.line(
+      margin,
+      y,
+      pageWidth - margin,
+      y
+    );
+
+    y += 8;
   });
 
-  doc.save("BugLens_Report.pdf");
+  // --------------------------------------------------
+  // SAVE PDF
+  // --------------------------------------------------
+
+  doc.save(
+    "BugLens_Report.pdf"
+  );
 };
 
   return (
