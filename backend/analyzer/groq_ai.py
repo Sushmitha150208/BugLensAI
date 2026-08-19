@@ -1,5 +1,6 @@
 import os
 import json
+import time
 
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -10,47 +11,133 @@ load_dotenv()
 
 client = OpenAI(
     api_key=os.getenv("GROQ_API_KEY"),
-    base_url="https://api.groq.com/openai/v1"
+    base_url="https://api.groq.com/openai/v1",
+    timeout=30.0,
+    max_retries=1
 )
 
 
-def analyze_with_ai(language, code, sonar_issues):
+def analyze_with_ai(
+    language,
+    code,
+    analysis_issues
+):
+
+    # --------------------------------------------------
+    # NO FINDINGS
+    # --------------------------------------------------
+
+    if not analysis_issues:
+
+        return {
+            "quality": 100,
+            "security": 100,
+            "issues": []
+        }
+
+    # --------------------------------------------------
+    # CLEAN FINDINGS
+    # Send only the information Groq actually needs.
+    # This avoids sending CodeRabbit's long internal
+    # codegen instructions to the model.
+    # --------------------------------------------------
+
+    clean_findings = []
+
+    for issue in analysis_issues:
+
+        clean_findings.append({
+            "file": issue.get(
+                "file",
+                ""
+            ),
+            "line": issue.get(
+                "line",
+                ""
+            ),
+            "severity": issue.get(
+                "severity",
+                ""
+            ),
+            "type": issue.get(
+                "type",
+                ""
+            ),
+            "rule": issue.get(
+                "rule",
+                ""
+            ),
+            "message": issue.get(
+                "message",
+                ""
+            )
+        })
+
+    findings_json = json.dumps(
+        clean_findings,
+        indent=2
+    )
 
     prompt = f"""
 You are an experienced Software Security Engineer.
 
-The code has already been analyzed by SonarQube.
+The following findings were detected by automated
+code-review tools.
 
-IMPORTANT RULES:
+IMPORTANT:
 
-1. SonarQube is the source of truth for detected issues.
-2. DO NOT invent new issues.
-3. DO NOT create issues that are not present in the SonarQube findings.
-4. DO NOT change SonarQube line numbers.
-5. DO NOT change SonarQube severity.
-6. DO NOT change SonarQube messages.
-7. DO NOT change SonarQube rule IDs.
-8. Explain ONLY the issues provided by SonarQube.
-9. Give a clear explanation that a student/developer can understand.
-10. Suggest a practical fix for each issue.
-11. Return ONLY valid JSON.
-12. Do NOT use Markdown.
-13. Do NOT use ```json.
-14. Every JSON property name MUST use double quotes.
+The findings are the ONLY source of truth.
+
+Do not invent additional issues.
+
+Explain only the provided findings.
 
 Programming language:
 {language}
 
-SonarQube detected issues:
+Detected findings:
+{findings_json}
 
-{json.dumps(sonar_issues, indent=2)}
-
-Code:
-
+Source code:
 {code}
 
+For every finding:
 
-Return JSON using exactly this structure:
+1. Keep the exact file.
+2. Keep the exact line when available.
+3. Keep the exact severity when available.
+4. Keep the exact type when available.
+5. Keep the exact rule when available.
+6. Keep the original message.
+7. Add a simple student-friendly explanation.
+8. Add a practical suggested fix.
+
+QUALITY SCORE:
+
+Start from 100.
+
+Reduce the quality score only because of the
+provided findings.
+
+Do not invent issues.
+
+SECURITY SCORE:
+
+Start from 100.
+
+Reduce the security score only for findings that
+are genuinely security-related.
+
+Do not treat ordinary maintainability or reliability
+issues as security vulnerabilities.
+
+Return ONLY a valid JSON object.
+
+Do not use Markdown.
+Do not use code fences.
+Do not add any text before or after the JSON.
+
+Use exactly this structure:
 
 {{
     "quality": 0,
@@ -58,7 +145,7 @@ Return JSON using exactly this structure:
     "issues": [
         {{
             "file": "",
-            "line": 0,
+            "line": "",
             "severity": "",
             "type": "",
             "rule": "",
@@ -69,98 +156,200 @@ Return JSON using exactly this structure:
     ]
 }}
 
-
-QUALITY SCORE:
-
-Start from 100.
-
-Reduce the quality score based ONLY on the number and severity of SonarQube issues.
-
-Do not invent issues.
-
-SECURITY SCORE:
-
-100 if SonarQube reports no security vulnerabilities.
-
-Reduce the security score ONLY when SonarQube reports security-related vulnerabilities.
-
-Do NOT treat ordinary maintainability or reliability issues as security vulnerabilities.
-
-FOR EVERY ISSUE:
-
-- Keep the exact "file" from SonarQube.
-- Keep the exact "line" from SonarQube.
-- Keep the exact "severity" from SonarQube.
-- Keep the exact "type" from SonarQube.
-- Keep the exact "rule" from SonarQube.
-- Keep the exact "message" from SonarQube.
-- Add only "ai_explanation".
-- Add only "suggested_fix".
-
-IMPORTANT:
-
-The number of issues in the output MUST match the number of SonarQube issues provided.
+The number of issues MUST be exactly
+{len(clean_findings)}.
 
 Never add extra issues.
 """
 
+    # --------------------------------------------------
+    # GROQ REQUEST
+    # --------------------------------------------------
 
-    try:
+    last_error = None
 
-        response = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
+    for attempt in range(2):
 
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Return ONLY valid JSON. "
-                        "No Markdown. "
-                        "No code fences. "
-                        "Every property name must use double quotes."
-                    )
-                },
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
+        try:
 
-            temperature=0,
+            print(
+                f"\n========== GROQ ATTEMPT {attempt + 1} =========="
+            )
 
-            response_format={
-                "type": "json_object"
-            }
-        )
+            response = client.chat.completions.create(
 
+                model="openai/gpt-oss-20b",
 
-        text = response.choices[0].message.content.strip()
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a software security "
+                            "analysis assistant. "
+                            "Return only valid JSON. "
+                            "Never invent findings."
+                        )
+                    },
+                    {
+                        "role": "user",
+                        "content": prompt
+                    }
+                ],
 
+                temperature=0
+            )
 
-        print("\n========== AI RESPONSE ==========")
-        print(text)
-        print("=================================\n")
+            text = (
+                response
+                .choices[0]
+                .message
+                .content
+                .strip()
+            )
 
+            print(
+                "\n========== AI RESPONSE =========="
+            )
 
-        result = json.loads(text)
+            print(text)
 
+            print(
+                "=================================\n"
+            )
 
-        return result
+            # --------------------------------------------------
+            # REMOVE POSSIBLE MARKDOWN FENCES
+            # --------------------------------------------------
 
+            if text.startswith(
+                "```json"
+            ):
 
-    except json.JSONDecodeError as error:
+                text = text[
+                    7:
+                ].strip()
 
-        print("\n========== JSON ERROR ==========")
-        print(error)
-        print("================================\n")
+            elif text.startswith(
+                "```"
+            ):
 
-        raise
+                text = text[
+                    3:
+                ].strip()
 
+            if text.endswith(
+                "```"
+            ):
 
-    except Exception as error:
+                text = text[
+                    :-3
+                ].strip()
 
-        print("\n========== GROQ ERROR ==========")
-        print(error)
-        print("=================================\n")
+            # --------------------------------------------------
+            # PARSE JSON
+            # --------------------------------------------------
 
-        raise
+            result = json.loads(
+                text
+            )
+
+            # --------------------------------------------------
+            # VALIDATE RESPONSE
+            # --------------------------------------------------
+
+            if not isinstance(
+                result,
+                dict
+            ):
+
+                raise ValueError(
+                    "AI response is not a JSON object."
+                )
+
+            if "quality" not in result:
+
+                raise ValueError(
+                    "AI response is missing quality."
+                )
+
+            if "security" not in result:
+
+                raise ValueError(
+                    "AI response is missing security."
+                )
+
+            if "issues" not in result:
+
+                raise ValueError(
+                    "AI response is missing issues."
+                )
+
+            if not isinstance(
+                result["issues"],
+                list
+            ):
+
+                raise ValueError(
+                    "AI issues must be a list."
+                )
+
+            # --------------------------------------------------
+            # ENSURE ISSUE COUNT
+            # --------------------------------------------------
+
+            if len(
+                result["issues"]
+            ) != len(clean_findings):
+
+                raise ValueError(
+                    "AI returned an incorrect number "
+                    "of issues."
+                )
+
+            # --------------------------------------------------
+            # SUCCESS
+            # --------------------------------------------------
+
+            print(
+                "GROQ ANALYSIS SUCCESS"
+            )
+
+            return result
+
+        except Exception as error:
+
+            last_error = error
+
+            print(
+                "\n========== GROQ ERROR =========="
+            )
+
+            print(error)
+
+            print(
+                "================================\n"
+            )
+
+            if attempt == 0:
+
+                print(
+                    "Retrying Groq request..."
+                )
+
+                time.sleep(2)
+
+    # --------------------------------------------------
+    # BOTH ATTEMPTS FAILED
+    # --------------------------------------------------
+
+    print(
+        "\n========== GROQ FINAL ERROR =========="
+    )
+
+    print(last_error)
+
+    print(
+        "=======================================\n"
+    )
+
+    raise last_error

@@ -42,6 +42,8 @@ function AIReport({ result }) {
     );
   }
 
+  const coderabbitReview = result.coderabbit_review || "";
+
   return (
     <div className="space-y-5">
 
@@ -134,6 +136,28 @@ function AIReport({ result }) {
         )}
 
       </div>
+
+      {coderabbitReview && (
+
+        <div className="bg-white rounded-3xl shadow-xl border border-gray-200 p-5">
+
+          <div className="flex items-center gap-3 mb-4">
+
+            <i className="fa-solid fa-code-branch text-orange-500 text-xl"></i>
+
+            <h3 className="font-bold text-slate-700">
+              CodeRabbit Review
+            </h3>
+
+          </div>
+
+          <pre className="bg-slate-900 text-green-300 rounded-2xl p-4 text-sm overflow-auto whitespace-pre-wrap">
+            {coderabbitReview}
+          </pre>
+
+        </div>
+
+      )}
 
     </div>
   );
